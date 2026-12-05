@@ -15,13 +15,13 @@
 //   scripts/setup-dsh.mjs（或 dsh-super-injector 的 dev_heal_links）维护：
 //   不写死任何绝对路径，仓库搬家后重建链接即可。
 // 作用：
-//  1) 用 tools.restrict 把本地执行/文件类工具与开发工具从**工具清单**里隐藏（注册期）；
+//  1) 用 tools.restrict 把白名单外继承的工具从工具清单里隐藏（注册期）；
 //  2) 用 tools.guard 白名单兜底：任何不在允许范围内的工具，执行时一律拒绝。
 //
 // ⚠️ 第 1 条是铁律 L7 的落点，不是"附注"：仿真会话的 preset 永不包含本地工具。
 //    `tools.guard` 只能拒绝**执行**，工具名仍会出现在模型的 schema 里——
 //    那既不满足"仿真会话不得拥有本地执行能力"的注册期要求，也会诱导模型去调它。
-//    所以本地工具必须同时出现在下面的 restrict 名单里。
+//    支持枚举的宿主直接核对工具登记。旧宿主使用下面的兼容名单。
 export const name = 'qq-tool-restrict'
 
 export const inject = ['tools']
@@ -33,8 +33,7 @@ export const inject = ['tools']
  * 不是凭印象列举。教训：本名单初版把 `pwsh_persistent`/`bash_persistent`/
  * `cordis`/`goal_write`/`goal_read` 当成工具名，这五个**根本不存在**——
  * 而 `tools.restrict()` 对未知名字会抛错、被下面的 try/catch 逐个吞掉，
- * 于是坏名字**静默失效**。`test-preset-local-tools.mjs` 现在会把本数组与
- * DSH 真实工具名集合求差，专门防这类拼写假名。
+ * 于是坏名字**静默失效**。现在先读取当前工具登记，下面的名单只为旧宿主保留。
  *
  * 2026-09-27 针对 0.1.7-rc.2 重新对账（不是逐个打补丁）：`dsh-tool-cordis` 仍在，
  * 但 `cordis_define`/`cordis_undefine`/`cordis_run`/`cordis_stop` 四个名字**已被删除**，
@@ -124,7 +123,9 @@ const LOCAL_EXECUTION_TOOLS = [
   //   ③ 插件装载权（= 任意代码执行）
   'plugin_manager',
   //   ④ 无人值守的自我调度
+  // 0.2.2 的桌面宿主注册 edit/view，旧宿主使用 update/delete。
   'schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete',
+  'schedule_edit', 'schedule_view',
   // 已装但当前未进 bundles 的插件（一旦加回就是新口子）
   'dev_mode_set', 'dev_mode_status', 'dev_mode_subagent',
 ]
@@ -155,8 +156,31 @@ const KNOWN_DANGEROUS_GLOBAL_TOOLS = [
   'dev_uninject_plugin',
 ]
 
-// 供 test-preset-local-tools.mjs 导入并与 DSH 真实工具名对账，避免两份名单漂移。
+// 供审计脚本检查旧宿主的兼容名单。
 export const RESTRICTED_TOOL_NAMES = Object.freeze([...KNOWN_DANGEROUS_GLOBAL_TOOLS])
+
+// 供旧宿主和工具面体检识别通过全局插件注册的工具。
+export const HIDDEN_FOREIGN_TOOL_NAMES = Object.freeze([
+  'remote_create_session', 'remote_download_file', 'remote_get_operation',
+  'remote_interrupt_session', 'remote_list_hosts', 'remote_list_sessions',
+  'remote_list_workspaces', 'remote_read_session', 'remote_send_message',
+  'remote_upload_file', 'remote_wait_sessions',
+  'goofish_ai', 'goofish_console', 'goofish_logs', 'goofish_results',
+  'goofish_runtime', 'goofish_server', 'goofish_status', 'goofish_task_create',
+  'goofish_task_delete', 'goofish_task_run', 'goofish_task_stop',
+  'goofish_task_update', 'goofish_tasks',
+  'course_map_scan', 'course_map_status',
+  'memory', 'memory_suggest', 'memory_review_status', 'dtodo', 'skill_manage',
+  'bili_watch', 'de_channel_send', 'feedback_meme_wiki', 'working_directory',
+  // 跨端操作由 SurfCore 根据真实会话身份授权，旧工具保留在其他预设内。
+  'mcp__qqops__fish_send', 'mcp__qqops__fish_read', 'mcp__qqops__fish_do',
+  'mcp__qqops__fish_see', 'mcp__qqops__fish_events', 'mcp__qqops__fish_memo',
+  'mcp__qqops__fish_sticker',
+  'douyin_chat_read', 'douyin_group_read', 'douyin_share_video',
+  'douyin_forward_video', 'douyin_comment', 'douyin_group_say',
+])
+
+const FALLBACK_DENY = [...RESTRICTED_TOOL_NAMES, ...HIDDEN_FOREIGN_TOOL_NAMES]
 
 // 执行期白名单：不在这些范围内的工具一律拒绝。
 // 前缀覆盖 DSH MCP client 暴露的命名空间工具。
@@ -171,6 +195,7 @@ const SAFE_PREFIXES = [
 const SAFE_EXACT = new Set([
   'ask_user_question',
   'todo_write',
+  'search_meme_wiki',
   // 第三方上下文压缩（billion-context 注入的全局工具）：只操作上下文，不含本地执行/网络写操作。
   // 2026-10-30 用户要求放行：不放行时模型会反复重试被拒工具（实测一个回合 197 次），
   // 且 QQ 会话本身没有这两套压缩就更容易爆上下文。
@@ -185,58 +210,69 @@ const SAFE_EXACT = new Set([
 export const SAFE_EXACT_TOOLS = Object.freeze([...SAFE_EXACT])
 export const SAFE_TOOL_PREFIXES = Object.freeze([...SAFE_PREFIXES])
 
-export function apply(ctx) {
-  // 1) 把已知危险全局工具从 schema 隐藏（restrict 只影响继承的全局层，
-  //    不会误删 preset 自己注册的 scoped 工具）。
-  // 逐个 restrict：当前 DSH 版本不存在的工具名会单独抛错并跳过，
-  // 不会导致整批限制失败（restrict 的 unknown 校验是整批原子性的）。
-  //
-  // 口径（2026-09-27 实测 web profile 的全局层）：实际存在的全局工具只有
-  // `dev_*`（注入器）与三个 MCP 命名空间的工具；`read`/`pwsh`/`subagent` 这类
-  // 是**各 preset 行自己注册的 scoped 工具**，在 QQ preset 里根本没挂载，
-  // 因此本名单主要防的是"别的 composition 把它们注册进全局层"这种回归，
-  // 以及 MCP 之外的宿主工具（plugin-guard / cordis 检查工具等）。
-  // 名字不存在时跳过（执行期白名单仍然兜底），但**只汇总一行**：
-  // 以前每个工具打一行，DSH 启动时刷几百行日志，把真实告警淹没（2026-10-28 用户反馈）。
-  const restricted = new Set()
-  function restrictAvailable(report = false) {
-    const skipped = []
-    for (const name of KNOWN_DANGEROUS_GLOBAL_TOOLS) {
-      if (restricted.has(name)) continue
-      // 先登记再 restrict：restrict 可能同步触发 tools/change，避免重入时重复安装。
-      restricted.add(name)
-      try {
-        ctx.tools.restrict({ deny: [name] })
-      } catch (error) {
-        restricted.delete(name)
-        skipped.push(name)
-        if (report && skipped.length === 1) {
-          // 只在第一次失败时记一条细节，便于排查“某个名字失效”。
-          console.error(`[qq-tool-restrict] restrict 跳过（示例）：${name} — ${error?.message ?? error}`)
-        }
-      }
-    }
-    return skipped
-  }
-  const skipped = restrictAvailable(true)
-  // 全局插件可能在 QQ preset 挂载之后才注册工具；执行白名单仍会拒绝，
-  // 但 Schema 也会暴露给模型。每次工具表变化后，把晚注册的已知危险工具补装限制。
-  ctx.on?.('tools/change', () => {
-    try { restrictAvailable(false) } catch (error) {
-      console.error(`[qq-tool-restrict] tools/change 补装限制失败：${error?.message ?? error}`)
-    }
-  })
-  if (skipped.length) {
-    const list = skipped.length > 8 ? `${skipped.slice(0, 8).join(', ')} 等` : skipped.join(', ')
-    console.error(`[qq-tool-restrict] 跳过 ${skipped.length}/${KNOWN_DANGEROUS_GLOBAL_TOOLS.length} 个当前版本不存在的工具名：${list}（执行期白名单仍生效）`)
-  }
+function isAllowed(name) {
+  return SAFE_EXACT.has(name) || SAFE_PREFIXES.some((prefix) => name.startsWith(prefix))
+}
 
-  // 2) 执行期白名单：任何不在允许范围内的工具调用都会被拒绝。
+export function apply(ctx) {
+  // 先安装执行白名单，工具枚举或登记限制失败时依然能拒绝。
   ctx.tools.guard((exec) => {
     const name = exec?.name
     if (typeof name !== 'string' || name.length === 0) return '工具名无效，已拒绝'
-    if (SAFE_EXACT.has(name)) return
-    if (SAFE_PREFIXES.some((prefix) => name.startsWith(prefix))) return
+    if (isAllowed(name)) return
     return `工具 "${name}" 不在 QQ 桥接白名单内，已拒绝（仅允许 QQ MCP 工具与无害模型侧工具）`
   })
+
+  const restricted = new Set()
+  const reported = new Set()
+  let refreshing = false
+  let refreshRequested = false
+  let inventoryErrorReported = false
+
+  function restrictAvailable() {
+    refreshRequested = true
+    if (refreshing) return
+    refreshing = true
+    const attempted = new Set()
+    try {
+      while (refreshRequested) {
+        refreshRequested = false
+        let candidates = FALLBACK_DENY
+        let fromInventory = false
+        try {
+          // 不传 scope 固定读取全局层。run_code 是 DSH 保留的展示名。
+          const schemas = ctx.tools.schemas?.()
+          if (Array.isArray(schemas)) {
+            candidates = schemas.map((entry) => entry?.name).filter((name) =>
+              typeof name === 'string' && name.length > 0 && name !== 'run_code' && !isAllowed(name))
+            fromInventory = true
+          }
+        } catch {
+          if (!inventoryErrorReported) {
+            inventoryErrorReported = true
+            console.error('[qq-tool-restrict] 无法读取全局工具清单，已使用兼容名单和执行白名单')
+          }
+        }
+        for (const name of candidates) {
+          if (restricted.has(name) || attempted.has(name)) continue
+          attempted.add(name)
+          // restrict 同步触发 tools/change 时，下一轮会发现新工具并跳过已限制项。
+          try {
+            ctx.tools.restrict({ deny: [name] })
+            restricted.add(name)
+          } catch {
+            if (fromInventory && !reported.has(name)) {
+              reported.add(name)
+              console.error(`[qq-tool-restrict] 无法从模型工具清单隐藏 ${name}，执行白名单仍然生效`)
+            }
+          }
+        }
+      }
+    } finally {
+      refreshing = false
+    }
+  }
+
+  ctx.on?.('tools/change', restrictAvailable)
+  restrictAvailable()
 }

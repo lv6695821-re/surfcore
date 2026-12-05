@@ -44,6 +44,22 @@ try {
   policy.push('private', '789', 'policy');
   const p = await policy.flush('test');
   assert.equal(p.left, 0, '策略失败不能留在队列里反复撞');
+  const delivered = [];
+  const concurrent = createOutbox({
+    file,
+    send: async entry => {
+      delivered.push(entry.text);
+      concurrent.markSent(entry.kind, entry.id, entry.text);
+      if (entry.text === 'first') concurrent.push('private', '123', 'later');
+    },
+  });
+  for (const text of ['first', 'second', 'third']) concurrent.push('private', '123', text);
+  assert.equal((await concurrent.flush()).sent, 3);
+  assert.deepEqual(delivered, ['first', 'second', 'third']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).map(entry => entry.text), ['later']);
+  await concurrent.flush();
+  assert.deepEqual(delivered, ['first', 'second', 'third', 'later']);
+
   const bridge = fs.readFileSync('src/bridge.js', 'utf8');
   assert.ok(bridge.includes("createOutbox({") && bridge.includes("flush(`account-online:${source}`)"),
     'bridge 必须在账号上线边沿补发');

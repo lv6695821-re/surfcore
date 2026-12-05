@@ -47,8 +47,7 @@ const CLOSED_AGENT_PRESETS = ['qsh-closed'];
  *
  * 两类失败模式，本文件都要防：
  *   ① **漏**（本地工具不在守卫名单里 ⇒ 留在 schema）——由 test 3 对账 RESTRICTED_TOOL_NAMES 防；
- *   ② **拼错假名**（名字根本不存在 ⇒ `tools.restrict` 抛错被吞 ⇒ 静默失效）——
- *      由 test 6 用「假 restrict 会对未知名字抛错」来防。
+ *   ② **工具版本漂移**——用实际登记表驱动隐藏，并注入拒绝隐藏的故障，检查执行仍被拒绝。
  *
  * 2026-09-29 针对 DSH 0.2.0-rc.2 重新对账（用 `scripts/scan-dsh-tool-names.mjs`
  * 从安装包里抽真实工具名双向求差）。旧名字全部还在（0 假名），新增 13 个危险语义名字：
@@ -78,34 +77,17 @@ const LOCAL_EXECUTION_TOOLS = [
   'spawn_teammate', 'team_task_create', 'team_task_get', 'team_task_list', 'team_task_update',
   'plugin_manager',
   'schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete',
+  'schedule_edit', 'schedule_view',
 ];
 
-/**
- * 工具名 → 真实存在与否。抽取实现在 `scripts/dsh-tool-names.mjs`（唯一实现，
- * 与 `scan-dsh-tool-names.mjs` 共用），用来抓"拼错的假名"。
- *
- * 历史坑：本测试过去自带一份**模糊**抽取器（全文件乱扫 `name: 'x'` + 只认少数
- * 包名前缀 + 只读包根目录的 cordis.patch.yml）。0.2.0 对账时它把 10 个**真实存在**
- * 的工具名报成假名：`dsh-mcp-resources` / `dsh-experimental-tool-agent-team` 不匹配
- * 它的包名白名单，`subagent_codex` 写在 `dsh-web-app/presets/*.patch.yml` 而非包根。
- * 误判方向很危险——它会逼人把真名字从守卫名单里删掉，等于自己拆掉安全边界。
- * 现在只保留一条实现，两边不可能再漂移。
- */
 function collectDshToolNames() {
-  // 优先用本仓库 node_modules 里已安装的 DSH 包（离线回归不保证 profile 能反查到
-  // DSH 安装目录；仓库依赖里就带着同一批 @deepseek-ai 包）。
-  const localPackages = path.join(ROOT, 'node_modules', '@deepseek-ai');
-  let result;
   try {
-    result = collectDshToolNamesShared(fs.existsSync(localPackages) ? { packagesDir: localPackages } : {});
+    // 开发目录只有部分 DSH SDK。真实安装用于增加用例，固定用例同时覆盖两代计划任务 API。
+    return [...collectDshToolNamesShared({ pluginDirs: [] }).names.keys()];
   } catch {
-    return null;
+    return [];
   }
-  const { names } = result;
-  return names.size === 0 ? null : new Set(names.keys());
 }
-/** 允许出现在名单里、但不属于"本地执行"语义的名字（开发/注入器）。 */
-const DEV_TOOL_PREFIX = /^dev_/;
 
 /** 允许出现的 MCP 命名空间前缀（QQ 动作面）。 */
 const EXPECTED_SAFE_PREFIXES = [
@@ -204,24 +186,61 @@ test('守卫导出的名单与本测试的清单一致（防两份名单各自�
   }
 });
 
-test('守卫名单里的每个名字都是 DSH 真实注册的工具（防拼错假名静默失效）', async () => {
-  // 为什么必须测：`tools.restrict()` 对未知名字会**抛错**，而守卫逐个 try/catch
-  // 只打日志 ⇒ 拼错的名字 = **静默 no-op**。这正是本名单初版的真实缺陷：
-  // pwsh_persistent / bash_persistent / cordis / goal_write / goal_read 五个假名
-  // 让整批限制悄悄少生效，而套件当时全绿。
-  const dshNames = collectDshToolNames();
-  if (dshNames === null) {
-    console.log('  ⏭  跳过：未找到 DSH 工具包（设 DSH_TOOL_PACKAGES 指向 @deepseek-ai 目录即可启用）');
-    return;
-  }
+test('按当前工具登记隐藏继承工具，旧名字和晚注册不会让限制失效', async () => {
+  const installed = collectDshToolNames();
   for (const id of SIMULATION_PRESETS) {
     const { dir } = readPreset(id);
     const mod = await import(pathToFileURL(path.join(dir, 'qq-tool-restrict.mjs')).href);
-    const fabricated = mod.RESTRICTED_TOOL_NAMES
-      .filter((n) => !DEV_TOOL_PREFIX.test(n) && !dshNames.has(n));
-    assert.deepEqual(fabricated, [],
-      `${id}: 以下名字在 DSH 已安装的工具包里找不到 ⇒ restrict 会抛错并被吞掉，`
-      + `限制静默失效：${fabricated.join(', ')}`);
+    const allowed = new Set(['todo_write', 'search_meme_wiki', 'mcp__snowluma__qq_reply']);
+    const registered = new Set([
+      ...installed, ...allowed, 'run_code', 'schedule_edit', 'schedule_view',
+      'mcp__qqops__fish_send', 'mcp__qqops__fish_read', 'douyin_comment', 'douyin_chat_read',
+    ]);
+    const rejected = new Set(['schedule_view']);
+    const restricted = new Set();
+    const attempts = [];
+    let onChange;
+    let checkExecution;
+    const originalError = console.error;
+    const notices = [];
+    try {
+      console.error = (notice) => notices.push(notice);
+      mod.apply({
+        on(event, listener) {
+          assert.equal(event, 'tools/change');
+          onChange = listener;
+        },
+        tools: {
+          guard(fn) { checkExecution = fn; },
+          schemas: () => [...registered].map((name) => ({ name })),
+          restrict({ deny: [name] }) {
+            attempts.push(name);
+            assert.equal(typeof checkExecution, 'function', '执行守卫先安装');
+            assert.ok(registered.has(name), `${name} 必须来自当前登记`);
+            assert.ok(!restricted.has(name), `${name} 只登记一次`);
+            if (rejected.has(name)) {
+              onChange();
+              throw new Error('模拟登记出错前发出变更事件');
+            }
+            restricted.add(name);
+            if (name === 'schedule_edit') registered.add('late_global_tool');
+            onChange();
+          },
+        },
+      });
+      for (const name of registered) {
+        const safe = mod.SAFE_EXACT_TOOLS.includes(name)
+          || mod.SAFE_TOOL_PREFIXES.some((prefix) => name.startsWith(prefix));
+        assert.equal(restricted.has(name), !safe && name !== 'run_code' && !rejected.has(name), name);
+        assert.equal(typeof checkExecution({ name }), safe ? 'undefined' : 'string', name);
+      }
+      assert.ok(restricted.has('late_global_tool'));
+      assert.deepEqual(new Set(attempts), new Set([...restricted, ...rejected]));
+      assert.equal(attempts.length, restricted.size + rejected.size);
+      assert.ok(notices.some((notice) => notice.includes('schedule_view')));
+    } finally {
+      console.error = originalError;
+    }
   }
 });
 

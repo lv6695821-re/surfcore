@@ -81,6 +81,11 @@ if (!apiRoute || !extRoute || !healthRoute) throw new Error('路由没有全部�
 
 const health = await invoke(healthRoute, 'GET', '/dsh-surfcore/health');
 console.log('health:', health.statusCode, health.body.slice(0, 200));
+const fish = await invoke(apiRoute, 'GET', '/dsh-surfcore/api/fish');
+const fishStatus = JSON.parse(fish.body);
+if (fish.statusCode !== 200 || fishStatus.ok !== true || !fishStatus.contexts?.['douyin-private']) {
+  throw new Error('大肥鱼设置路由缺少抖音私聊状态');
+}
 
 for (const path of ['/dsh-surfcore/api/overview', '/dsh-surfcore/api/config', '/dsh-surfcore/api/persona', '/dsh-surfcore/api/memory', '/dsh-surfcore/api/memory-card', '/dsh-surfcore/api/memory-card/full', '/dsh-surfcore/api/embedding-packs', '/dsh-surfcore/api/align', '/dsh-surfcore/api/extensions', '/dsh-surfcore/api/platforms', '/dsh-surfcore/api/diagnostics', '/dsh-surfcore/api/bili/automation', '/dsh-surfcore/api/watch-history', '/dsh-surfcore/api/preferences/scan?sources=local&limit=5', '/dsh-surfcore/api/bili/fish-guard', '/dsh-surfcore/api/fish-guard/qq']) {
   const res = await invoke(apiRoute, 'GET', path);

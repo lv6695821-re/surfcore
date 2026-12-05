@@ -64,7 +64,11 @@ import {
   consoleBase, consoleToken } from './bridge.js';
 import { PlatformRegistry } from './platforms.js';
 import { ExtensionHost } from './extensions.js';
-import { isLoopbackReq, json, readBody, sameOrigin } from './http-guard.js';
+import { isLoopbackReq, json, readBody, sameOrigin, safeEqual } from './http-guard.js';
+import { fishConfig } from '../../../src/fish-replies.js';
+import { generateFishText } from '../../../src/fish-model.js';
+import { fishPaths } from '../../../src/fish-paths.js';
+import { createFishSettings } from './fish-settings.js';
 import { startScheduler } from './scheduler.js';
 import { createTokenBudgetService } from './token-budget.js';
 import { scanPluginCompatibility } from './compat.js';
@@ -687,7 +691,8 @@ export function apply(ctx) {
     try {
       if (process.env.SURFCORE_SKIP_AUTOSTART === '1') return;
       // 新开关是唯一真相；旧 bridge.autoStart 已由 readUnified() 迁移，不再直接读。
-      if (!platformStartEnabled('qq')) return;
+      const fish = fishConfig(fishRuntime.configFile);
+      if (!platformStartEnabled('qq') && !(fish.managed === true && fish.autoStart === true)) return;
       const status = await bridgeStatus();
       if (status.running) {
         const stale = bridgeStaleReason(status);
@@ -709,6 +714,80 @@ export function apply(ctx) {
   };
 
   const disposers = [];
+  const fishRuntime = fishPaths();
+  let wechatMount;
+  async function fishWechat() {
+    if (!wechatMount) {
+      wechatMount = import('../../../integrations/fish/wechat-dsh-bridge/index.mjs').then(({ mountWechatBridge }) =>
+        mountWechatBridge(ctx, { describeMedia: async (body) => {
+          const token = fishConfig(fishRuntime.configFile).channels?.wechat?.token;
+          if (!token) return '';
+          const response = await fetch(new URL('/api/fish/describe-media', consoleBase()), {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+            body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(35_000),
+          });
+          return response.ok ? (await response.json()).text || '' : '';
+        }, version: VERSION })).catch(error => {
+          wechatMount = undefined;
+          throw error;
+        });
+    }
+    return wechatMount;
+  }
+  const bundledDouyin = () => import('../../../integrations/fish/douyin-on-base/managed.mjs');
+  const fishSettings = createFishSettings({
+    runtime: fishRuntime, bridgeBase: consoleBase,
+    startBridge: () => startBridge({ dshWebUrl: currentDshUrl() }),
+    wechat: {
+      async status() {
+        if (fishConfig(fishRuntime.configFile).managed !== true) return {};
+        return (await fishWechat()).status();
+      },
+      async install() { return (await fishWechat()).install(); },
+      async start() { return (await fishWechat()).start(); },
+      async verifyOwner({ name, uid }) {
+        const bridge = await fishWechat();
+        const status = await bridge.status();
+        const candidates = status.candidates?.filter(candidate => candidate.senderId === uid && candidate.label === name) ?? [];
+        if (candidates.length !== 1) return null;
+        return bridge.configure({ ownerId: uid, ownerName: name, accountId: candidates[0].accountId });
+      },
+      async setEnabled(enabled) { return (await fishWechat()).configure({ enabled, dryRun: !enabled }); },
+      async configure(input) { return (await fishWechat()).configure(input); },
+    },
+    douyin: {
+      async status() {
+        if (fishConfig(fishRuntime.configFile).managed !== true) return {};
+        return (await bundledDouyin()).douyinStatus();
+      },
+      async start() { return (await bundledDouyin()).startDouyin({ nodeExecutable: findNodeExe() }); },
+      async verifyOwner(input) { return (await bundledDouyin()).verifyDouyinOwner(input); },
+      async configureShare(input) { return (await bundledDouyin()).configureDouyinShare(input); },
+      async configureComments(input) { return (await bundledDouyin()).configureDouyinComments(input); },
+    },
+    wikiReady: () => fs.existsSync(path.join(DSH_HOME, 'plugins', 'dsh-memewiki', 'data', 'memes.db')),
+  });
+  let fishRepairBusy = false;
+  async function repairFishAdapters() {
+    if (fishRepairBusy || process.env.SURFCORE_SKIP_AUTOSTART === '1' || process.platform !== 'win32') return;
+    fishRepairBusy = true;
+    try {
+      const cfg = fishSettings.config();
+      if (cfg.managed !== true || cfg.enabled !== true) return;
+      if (cfg.channels?.wechat?.mode === 'active') {
+        const wx = await fishWechat();
+        const status = wx.status();
+        if (status.available && !status.running && !status.installing) await wx.start();
+      }
+      if (cfg.channels?.['douyin-private']?.mode === 'active') {
+        await (await bundledDouyin()).startDouyin({ openBrowser: false, nodeExecutable: findNodeExe() });
+      }
+    } catch {
+      pluginLog('大肥鱼桥接自检失败，请刷新大肥鱼设置页');
+    } finally {
+      fishRepairBusy = false;
+    }
+  }
   function route(kind, pathname, handler) {
     disposers.push(ctx.webServer.register({
       kind,
@@ -4166,6 +4245,14 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { ${writeOut('$
     const pathname = url.pathname;
     if (pathname === `${API_PREFIX}/overview`) { json(res, 200, await overview()); return; }
     if (pathname === `${API_PREFIX}/config`) { await handleConfig(req, res); return; }
+    if (pathname === `${API_PREFIX}/fish`) {
+      if (req.method === 'GET') { json(res, 200, await fishSettings.status()); return; }
+      if (req.method !== 'POST') { json(res, 405, { ok: false, error: '只支持 GET 和 POST' }); return; }
+      const body = JSON.parse(await readBody(req, 32_000));
+      const result = await fishSettings.command(body);
+      json(res, result.ok === false ? 409 : 200, result);
+      return;
+    }
     if (pathname === `${API_PREFIX}/characters`) { await handleCharacters(req, res, url); return; }
     if (pathname === `${API_PREFIX}/persona`) { await handlePersona(req, res); return; }
     if (pathname === `${API_PREFIX}/limit-mute`) { await handleLimitMute(req, res); return; }
@@ -4322,6 +4409,50 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { ${writeOut('$
     },
   }));
 
+  disposers.push(ctx.webServer.register({
+    kind: 'exact',
+    path: '/dsh-surfcore/fish-model',
+    handler: async (req, res) => {
+      try {
+        const remote = req.socket?.remoteAddress;
+        const token = /^Bearer (\S+)$/.exec(req.headers.authorization || '')?.[1];
+        const config = fishConfig(fishRuntime.configFile);
+        const health = req.method === 'GET';
+        if ((!health && req.method !== 'POST') || !isLoopbackReq(req)
+            || !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote) || req.headers.origin
+            || (!health && !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || ''))
+            || config.enabled !== true || typeof config.modelToken !== 'string' || config.modelToken.length < 32
+            || !safeEqual(token, config.modelToken)) {
+          json(res, 403, { ok: false, error: 'SurfCore 模型接口未授权' });
+          return;
+        }
+        const llm = ctx.get('llm');
+        if (health) {
+          const url = new URL(req.url, 'http://127.0.0.1');
+          const provider = url.searchParams.get('provider');
+          const model = url.searchParams.get('model');
+          const ready = Boolean(provider && model && typeof llm?.stream === 'function'
+            && await llm.resolveModelInfo?.(provider, model, AbortSignal.timeout(3_500)));
+          json(res, ready ? 200 : 503, { ok: ready, modelReady: ready });
+          return;
+        }
+        const { route, system, prompt, frames } = JSON.parse(await readBody(req, 12_000_000));
+        if (typeof system !== 'string' || system.length > 32_000 || typeof prompt !== 'string' || prompt.length > 100_000
+            || !Array.isArray(frames) || frames.length > 4) {
+          json(res, 400, { ok: false, error: 'SurfCore 模型请求无效' });
+          return;
+        }
+        const result = await generateFishText({
+          llm, attachments: ctx.get('attachments'), route, system, prompt, frames,
+          signal: AbortSignal.timeout(35_000),
+        });
+        json(res, 200, result);
+      } catch {
+        if (!res.destroyed && !res.headersSent) json(res, 502, { ok: false, error: 'DSH 未完成 SurfCore 回复' });
+      }
+    },
+  }));
+
   route('exact', '/dsh-surfcore/health', async (req, res) => {
     json(res, 200, { ok: true, name, version: VERSION, privacyPolicyVersion: PRIVACY_POLICY_VERSION });
   });
@@ -4336,6 +4467,7 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { ${writeOut('$
   // 启动后异步做的事（不阻塞插件激活）
   void activateExtensions();
   void maybeAutoStartBridge();
+  void repairFishAdapters();
   // 组件更新检查（2026-10-26）：DSH 起来后延迟 20 秒查一次，之后每 6 小时一次。
   // 结果缓存在 updates.json；设置页概览打开时若 showPrompt 就自动弹窗。
   try {
@@ -4349,7 +4481,7 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { ${writeOut('$
     pluginLog('[updates] 启动检查失败：', String(error?.message ?? error));
   }
   // 端口漂移自愈：每 2 分钟检查一次（内部会判断 autoStart 是否开启、是否有并发）。
-  bridgeRepairTimer = setInterval(() => { void maybeAutoStartBridge(); }, 120_000);
+  bridgeRepairTimer = setInterval(() => { void maybeAutoStartBridge(); void repairFishAdapters(); }, 120_000);
   bridgeRepairTimer.unref?.();
   startSyncTimer();
 

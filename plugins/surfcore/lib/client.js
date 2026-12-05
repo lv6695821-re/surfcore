@@ -7828,9 +7828,118 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
         err ? h("div", { className: "qbw-err", style: { marginTop: "8px" } }, err) : null);
     }
 
+    function FishTab() {
+      const [status, setStatus] = useState(null);
+      const [error, setError] = useState("");
+      const [busy, setBusy] = useState("");
+      const [douyinName, setDouyinName] = useState("");
+      const [douyinUid, setDouyinUid] = useState("");
+      const [douyinGroups, setDouyinGroups] = useState("");
+      const [wechatGroups, setWechatGroups] = useState("");
+      const [audioUtility, setAudioUtility] = useState("");
+      const [shareQuota, setShareQuota] = useState("");
+      const refresh = useCallback(async () => {
+        try { setStatus(await api("/fish")); }
+        catch (cause) { setError(cause.message); }
+      }, []);
+      useEffect(() => { void refresh(); }, [refresh]);
+      async function run(action, fields = {}) {
+        setBusy(action);
+        setError("");
+        try {
+          const result = await api("/fish", { method: "POST", body: { action, ...fields } });
+          if (action === "find-douyin-owner") setDouyinUid(result.uid || "");
+        }
+        catch (cause) { setError([cause.message, cause.hint].filter(Boolean).join("。")); }
+        finally { await refresh(); setBusy(""); }
+      }
+      const button = (label, action, fields, disabled) => h(Btn, {
+        disabled: Boolean(busy) || disabled, onClick: () => run(action, fields),
+      }, label);
+      const input = (label, value, setValue) => h("label", { className: "qbw-row" }, h("span", null, label),
+        h("input", { className: "qbw-input", value, onChange: event => setValue(event.target.value) }));
+      const mode = channel => status?.contexts?.[channel];
+      const toggle = (platform, channel = platform) => {
+        const state = mode(channel);
+        return button(state?.configured ? "关闭统一回复" : "启用统一回复", "set-platform",
+          { platform, enabled: !state?.configured }, platform !== "qq" && !state?.ownerBound);
+      };
+      const split = value => value.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
+      const manage = status?.managed;
+      const dy = status?.douyin ?? {};
+      const wx = status?.wechat ?? {};
+      return h("div", null,
+        h(Section, { title: "共用回复与记忆", collapsible: false },
+          h(StatusDot, { ok: status?.modelReady }, status?.modelReady ? "DSH 模型可用" : "共用回复服务未就绪"),
+          h("div", { className: "qbw-hint" }, status?.wikiReady ? "梗维基已连接" : "梗维基可选，在 DSH 安装并初始化词库后使用",
+            status?.ownerHistory === "complete" ? " · 主人历史已导入" : ""),
+          h("div", { className: "qbw-row" },
+            !status?.configured ? button("初始化大肥鱼", "initialize", {}, !status) : null,
+            manage ? button("启动共用回复", "start-bridge") : null,
+            h(Btn, { disabled: Boolean(busy), onClick: refresh }, "刷新状态")),
+          status?.configured && !manage ? h("div", { className: "qbw-hint" }, "已检测到独立部署。此页可查看共用回复状态，请在原部署管理桥接。") : null,
+          status?.pendingActions || status?.uncertainActions ? h("div", { className: "qbw-hint" },
+            `待执行 ${status.pendingActions} · 回执待核对 ${status.uncertainActions}`) : null,
+          busy || wx.installing ? h("div", { role: "status", className: "qbw-hint" }, wx.installing ? "正在安装微信桥依赖…" : "正在处理…") : null,
+          error ? h("div", { role: "alert", className: "qbw-err" }, error) : null),
+        manage ? h(Section, { title: "微信", collapsible: false },
+          h(StatusDot, { ok: wx.running }, wx.external ? "检测到独立微信桥" : wx.running ? "微信桥在线" : "微信桥未运行"),
+          wx.issue ? h("div", { className: "qbw-err" }, wx.issue) : null,
+          h("div", { className: "qbw-row" }, button("安装依赖", "wechat-install", {}, wx.external || wx.installing),
+            button("启动微信桥", "wechat-start", {}, wx.external || wx.installing), toggle("wechat")),
+          h("div", { className: "qbw-hint" }, "先登录 Windows 微信，再从主人账号发一条普通私聊消息。刷新状态后选择已核验的会话。"),
+          ...((wx.candidates ?? []).map(candidate => h("div", { key: candidate.senderId, className: "qbw-row" },
+            h("span", null, candidate.label),
+            button("绑定为主人", "bind-wechat", { name: candidate.label, uid: candidate.senderId })))),
+          h(AdvancedSettings, { note: "可选的群聊和语音发送设置" },
+            h("label", null, "群会话 ID，每行一个", h("textarea", { className: "qbw-textarea", value: wechatGroups, onChange: event => setWechatGroups(event.target.value) })),
+            button("保存微信群名单", "set-wechat-groups", { groups: split(wechatGroups) }, !mode("wechat")?.ownerBound),
+            input("SoundVolumeView 路径", audioUtility, setAudioUtility),
+            button("保存微信语音设置", "set-wechat-voice", { executable: audioUtility }, !audioUtility.trim()),
+            h("div", { className: "qbw-hint" }, wx.capabilities?.voice ? "语音桥已配置，请在语音页选择音色" : "原生语音需要 VB-CABLE、SoundVolumeView 和 SurfCore 所选音色"))) : null,
+        manage ? h(Section, { title: "抖音", collapsible: false },
+          h(StatusDot, { ok: dy.running && dy.login === "logged-in" }, dy.login === "logged-in"
+            ? dy.running ? "已登录 · 聊天轮询运行中" : "已登录 · 聊天轮询未运行"
+            : dy.login === "login-required" ? "等待浏览器登录" : "登录状态待确认"),
+          h("div", { className: "qbw-row" }, button("打开抖音 / 启动轮询", "douyin-start"), toggle("douyin", "douyin-private")),
+          input("主人私聊显示名", douyinName, value => { setDouyinName(value); setDouyinUid(""); }),
+          input("主人抖音 UID", douyinUid, setDouyinUid),
+          button("查找私聊 UID", "find-douyin-owner", { name: douyinName }, !douyinName.trim()),
+          button("核验并绑定", "bind-douyin", { name: douyinName, uid: douyinUid }, !douyinName.trim() || !douyinUid.trim()),
+          h(AdvancedSettings, { note: "可选的群聊、浏览计划和作品分享" },
+            h("label", null, "抖音群，每行填写 群名,会话 ID", h("textarea", { className: "qbw-textarea", value: douyinGroups,
+              onChange: event => setDouyinGroups(event.target.value) })),
+            button("保存抖音群名单", "set-douyin-groups", { groups: split(douyinGroups).map(line => {
+              const [name, id] = line.split(/[,，]/u);
+              return { name, id };
+            }) }, !mode("douyin-private")?.configured),
+            button(status.watchEnabled ? "关闭定时浏览" : "开启定时浏览", "set-watch", { enabled: !status.watchEnabled }, !mode("douyin-private")?.configured),
+            button(dy.comments?.enabled ? "关闭自主公开评论" : "允许自主公开评论", "set-douyin-comments",
+              { enabled: !dy.comments?.enabled }, !dy.comments?.enabled && !mode("douyin-private")?.configured),
+            dy.comments?.paused ? h("div", { className: "qbw-err" }, "评论已暂停，请核对上次评论回执") : null,
+            input("作品卡每日额度", shareQuota || String(dy.share?.perDay ?? 5), setShareQuota),
+            button(dy.share?.enabled ? "保存作品卡额度" : "允许给主人分享作品卡", "set-douyin-share",
+              { enabled: true, perDay: Number(shareQuota || dy.share?.perDay || 5) }, !mode("douyin-private")?.configured),
+            dy.share?.enabled ? button("关闭作品卡分享", "set-douyin-share", { enabled: false, perDay: dy.share.perDay }) : null)) : null,
+        manage ? h(Section, { title: "QQ 与 B 站", collapsible: false },
+          h("div", { className: "qbw-hint" }, "在现有 QQ 和 B 站页登录、设置主人账号与启动策略。"),
+          toggle("qq")) : null,
+        manage ? h(Section, { title: "回复模式与能力", collapsible: false },
+          ...[["qq", "QQ"], ["wechat", "微信"], ["douyin-private", "抖音私聊"], ["douyin-group", "抖音群聊"]].map(([key, label]) => {
+            const state = mode(key);
+            return h("div", { key, className: "qbw-hint" }, label, " · ",
+              state?.active ? "统一回复生效" : state?.configured ? "已配置，等待服务" : "统一回复关闭",
+              key === "douyin-group" ? "" : state?.ownerBound ? " · 主人已绑定" : " · 主人未绑定");
+          }),
+          h("div", { className: "qbw-hint" }, "QQ 语音", status.media?.qq?.voice ? "已启用" : "未启用",
+            " · 微信语音", status.media?.wechat?.voice && wx.capabilities?.voice ? "已启用" : "未就绪",
+            " · 抖音支持接收语音并转写")) : null);
+    }
+
     // ── 主组件 ──────────────────────────────────────────────────────────────
     const TABS = [
       ["overview", "概览"],
+      ["fish", "大肥鱼"],
       ["characters", "角色"],
       ["purpose", "目的"],
       ["qq", "QQ"],
@@ -8125,6 +8234,7 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
       const active = (id) => tab === id;
       const renderTab = () => {
         if (tab === "overview") return h(OverviewTab, { overview, reload, busy, setBusy, toast: notify, unified, setUnified: setUnifiedPath, goTab: setTab });
+        if (tab === "fish") return h(FishTab);
         if (tab === "characters") return h(CharactersTab, { overview, busy, setBusy, toast: notify, reload, goTab: setTab, unified, setUnified: setUnifiedPath });
         if (tab === "purpose") return h(PurposeTab, { qq, setQq: setQqPath, unified, setUnified: setUnifiedPath, overview, busy, setBusy, toast: notify, reload, goTab: setTab });
         if (tab === "qq") return h(QQTab, { cfg: qq, set: setQqPath, admin: unified?.admin ?? {}, setAdmin, unified, setUnified: setUnifiedPath, overview, busy, setBusy, toast: notify, reload, goTab: setTab, onSave: save, onAdminDiscardContext: setAdminDiscardContext, dirty });

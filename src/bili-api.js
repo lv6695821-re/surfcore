@@ -95,13 +95,28 @@ export async function fetchMyDynamics({ home = os.homedir(), timeoutMs = 15000 }
   const account = loadBiliAccount({ home });
   if (!account.mid) return { ok: false, items: [], why: '配置里没有 self.mid' };
   if (!account.hasCredentials) return { ok: false, items: [], why: '缺少 B 站凭据' };
+  // 瞬时风控（实测偶发 code=200 / -352 / -799）会让整轮动态推送被跳过，
+  // 所以这里重试 3 次、递增退避；只有连续失败才真的报错。
+  let lastWhy = '';
+  let j = null;
+  let r = null;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      r = await fetch(`https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/space?host_mid=${encodeURIComponent(account.mid)}`, {
+        headers: account.headers,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      j = await r.json().catch(() => ({}));
+      if (j?.code === 0) break;
+      lastWhy = `feed/space code=${j?.code ?? r.status}`;
+      if (attempt < 3) await new Promise((ok) => setTimeout(ok, attempt * 1500));
+    } catch (error) {
+      lastWhy = String(error?.message ?? error).slice(0, 120);
+      if (attempt < 3) await new Promise((ok) => setTimeout(ok, attempt * 1500));
+    }
+  }
   try {
-    const r = await fetch(`https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/space?host_mid=${encodeURIComponent(account.mid)}`, {
-      headers: account.headers,
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    const j = await r.json().catch(() => ({}));
-    if (j?.code !== 0) return { ok: false, items: [], why: `feed/space code=${j?.code ?? r.status}` };
+    if (j?.code !== 0) return { ok: false, items: [], why: lastWhy || `feed/space code=${j?.code ?? 'unknown'}` };
     const items = (Array.isArray(j?.data?.items) ? j.data.items : [])
       .map(parseDynamicItem)
       .filter((it) => it.id);

@@ -7,18 +7,13 @@
 
 ---
 
-## 0. 最省事：用安装包（推荐给"完全没接触过"的人）
+## 0. 从 GitHub 开始
 
-把 `surfcore-install-kit-vX.Y.Z.zip` 发过去，对方解压后：
+从 [SurfCore Releases](https://github.com/Mieksido/surfcore/releases) 选择包含大肥鱼的版本，解压后按 [第 2 步](#2-拿到-surfcore) 安装。也可以通过 Git 克隆仓库，在仓库根目录完成安装。
 
-1. 双击 **2-安装.bat** —— 自动检查环境、下载 SurfCore、装依赖、装进 DSH、生成配置；
-2. 完全退出 DSH 再打开；
-3. 设置 → SurfCore → 诊断 → **一键安装（全部）**，填主人 QQ、勾群；
-4. 群里 @ 她。
+已安装 SurfCore 的使用者可以在现有设置页检查更新。首次升级到带大肥鱼的版本后，在安装目录运行一次 `npm ci` 安装新增的抖音浏览器依赖，重开 DSH，再进入 **设置 → SurfCore → 大肥鱼**。
 
-出问题让 TA 双击 **3-自检.bat**，把生成的 `诊断报告.txt` 发回来。
-
-> 安装包不需要 git，但**仍需要**先装好 Node ≥22.13、DSH、SnowLuma（第三方，不能代装）。
+ZIP 安装方式需要 Windows、Node 22.13 或更新版本以及已运行过的 DSH。QQ 使用者还需要自行安装并登录本机 OneBot v11 运行时。
 
 ## 0.1 手动安装：开始前，先确认这四样
 
@@ -71,15 +66,15 @@ SnowLuma 是第三方的 QQ 运行时，**本项目不打包、不代装**（EUL
 ## 2. 拿到 SurfCore
 
 ```powershell
-cd D:\
-git clone https://github.com/Mieksido/surfcore.git
-cd surfcore
-npm install
+Set-Location $env:USERPROFILE
+git clone --depth 1 https://github.com/Mieksido/surfcore.git
+Set-Location surfcore
+npm ci
 ```
 
-`npm install` 会顺带跑一个补丁脚本（修 `@snowluma/sdk` 的 ESM 问题），看到 `postinstall` 相关的输出是正常的。
+`npm ci` 会安装锁文件中的依赖，并执行 `postinstall` 修补 `@snowluma/sdk` 的 ESM 导入。
 
-> 别下 ZIP 包：ZIP 没有 `.git`，以后"检查更新"会显示不可用。
+也可以在 GitHub Releases 下载目标版本的 ZIP，解压后进入含有 `package.json` 和 `scripts/setup-dsh.mjs` 的仓库根目录，再运行 `npm ci`。解压后的发布版本可由 SurfCore 的发布包更新入口检查更新。
 
 ---
 
@@ -150,6 +145,34 @@ node scripts/setup-dsh.mjs desktop
 ```
 
 **然后重启 DSH**（不是刷新页面，是退出重开）。
+
+### 4.1 接入大肥鱼的其他平台
+
+带大肥鱼功能的 SurfCore 通过同一个 GitHub 安装流程注册进 DSH。安装并重启后，打开 **设置 → SurfCore → 大肥鱼**，初始化配置，再启动共享回复服务。初次初始化后，各端统一回复保持关闭，分别绑定并启用所需平台。
+
+| 平台 | 首次配置 |
+| --- | --- |
+| QQ | 启动本机 OneBot v11 上游并登录。在 SurfCore 的 QQ 设置核对本机端点、主人 QQ 和会话白名单。 |
+| 微信 | 安装 Python 3.10 或更新版本，登录 Windows 微信 4.x。在「大肥鱼」安装并启动微信桥，从主人账号发一条普通私聊消息。刷新状态，选择已核验的会话后启用。 |
+| 抖音 | 在「大肥鱼」启动专用 Edge，登录抖音。填写已有主人私聊的显示名，点「查找私聊 UID」，核对后点「核验并绑定」再启用。群聊可另填群名和稳定会话 ID。作品卡分享、定时浏览和自主公开评论分别授权。 |
+| B 站 | 使用 SurfCore 的 B 站设置登录，按需要启用浏览。 |
+
+各平台首次登录需要使用者完成扫码或账号验证。登录之后，先用已绑定主人私聊验收统一回复、跨平台对话和表情发送。群聊按各平台的白名单和触发规则启用。梗维基是可选的 DSH 插件，安装并初始化其词库后即可启用查询。
+
+微信与 QQ 的语音发送共用 SurfCore 的语音服务。微信原生语音另需 VB-CABLE 和 SoundVolumeView，后者可在「大肥鱼」填写程序路径。抖音只接收语音，转写需配置抖音媒体的 Python 和模型；微信视频抽帧需系统能找到 FFmpeg。安装目录包含公共默认角色，新实例的数据、凭据和图库在本机生成，旧独立部署的历史沿用原路径。
+
+### 4.2 本地校验安装包
+
+解压后、装依赖前，可从解压目录运行 `node scripts/release-manifest.mjs --verify .` 校验发布清单。使用 `--pack` 生成的安装目录还支持 `--strict`，可核对目录是否包含额外文件。
+
+维护者可从已经生成并核验清单的 Git 提交构建目录：
+
+```powershell
+node scripts/release-manifest.mjs --pack ..\surfcore-install --ref HEAD
+node scripts/release-manifest.mjs --verify ..\surfcore-install --strict
+```
+
+本地预览可以用 `--ref` 指定经过核对的 Git 树，再加 `--preview` 生成独立的预览清单。安装包使用该 Git 快照中的文件，接收方登录后在自己的 DSH 目录生成运行配置。
 
 ---
 
@@ -246,9 +269,9 @@ npm run test:audit
 
 ## 10. 为什么不能把 git 链接丢给 DSH
 
-DSH 能装"纯前端插件/技能"，但 SurfCore 不是那种东西：
+SurfCore 的 GitHub 仓库同时提供 DSH bundle、后台桥接和需要在本机运行的安装脚本。以下步骤由仓库根目录的安装流程完成。
 
-| 它需要 | DSH 直接装链接做不到 |
+| 组件 | 安装流程 |
 | --- | --- |
 | `npm install`（含 postinstall 补丁） | 需要在本机跑一遍依赖安装 |
 | 一个**独立进程**（`src/bridge.js`） | 需要能起子进程、写 pid、单实例锁 |
@@ -256,9 +279,7 @@ DSH 能装"纯前端插件/技能"，但 SurfCore 不是那种东西：
 | 一份**要你填的配置** | 链接里没有你的 QQ 号/白名单/端口 |
 | SnowLuma 扫码 | 只能你自己扫 |
 
-所以它走的是"**克隆 → 安装 → 配置 → 装进 DSH**"这四步，不是"点一下装好"。
-
-未来会做：把它打成 npm 包 + DSH bundle，让 `dsh plugin add surfcore` 一条命令搞定；在那之前，按本文档走。
+按本文档从 GitHub 安装并注册 SurfCore 后，使用同一个 DSH 设置入口管理各平台。
 
 ---
 

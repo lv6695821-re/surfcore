@@ -100,11 +100,12 @@ export function createOutbox({
     let sent = 0;
     let stopped = false;
     try {
-      const keep = [];
-      for (let i = 0; i < entries.length; i += 1) {
-        const entry = entries[i];
-        if (stopped) { keep.push(entry); continue; }
+      const batch = entries.slice();
+      for (const entry of batch) {
+        if (stopped) break;
+        if (!entries.includes(entry)) continue;
         if (Number(entry.tries) >= maxTries) {
+          entries = entries.filter(item => item !== entry);
           log(`[outbox] 超过重试上限，丢弃 ${entry.kind}:${entry.id}`);
           continue;
         }
@@ -112,20 +113,21 @@ export function createOutbox({
           await send(entry);
           sent += 1;
           recent.set(entry.hash, now());
+          entries = entries.filter(item => item !== entry);
+          save();
           log(`[outbox] 补发成功 ${entry.kind}:${entry.id}`);
         } catch (error) {
           if (isConnectionError(error)) {
             entry.tries = Number(entry.tries || 0) + 1;
             entry.lastError = String(error?.message ?? error).slice(0, 300);
-            keep.push(entry);
             stopped = true;
             log(`[outbox] 补发遇到连接错误，保留 ${entry.kind}:${entry.id}（第 ${entry.tries}/${maxTries} 次）`);
           } else {
+            entries = entries.filter(item => item !== entry);
             log(`[outbox] 非连接错误，丢弃 ${entry.kind}:${entry.id}：${String(error?.message ?? error).slice(0, 200)}`);
           }
         }
       }
-      entries = keep;
       save();
       log(`[outbox] 补发结束（触发：${reason}）：成功 ${sent}，剩余 ${entries.length}`);
       return { ok: true, sent, left: entries.length };

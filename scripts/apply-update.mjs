@@ -81,7 +81,8 @@ function copyZip(staging, target) {
   const exFiles = ['config.json', 'bili.config.json', 'updates-pending.json'];
   const argv = [
     staging, target,
-    '/E',
+    // Release bytes can differ even if a file has the same size and ZIP timestamp.
+    '/E', '/IS', '/IT',
     '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:2', '/W:1',
     '/XD', ...exDirs,
     '/XF', ...exFiles,

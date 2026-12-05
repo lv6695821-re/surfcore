@@ -60,6 +60,12 @@ import * as modelOptions from '../src/model-options.js';
 import { createBiliMemory } from '../src/bili-memory.js';
 import { createOutbox } from '../src/outbox.js';
 import { isLoopbackBaseUrl } from '../src/dsh-port.js';
+import { createFishReplies, fishConfig, unifiedReplyMode } from '../src/fish-replies.js';
+import { createFishActions } from '../src/fish-actions.js';
+import { createOwnerHistory, historyRequest } from '../integrations/fish/owner-history.mjs';
+import { createFishStickerLibrary, fishStickerRequest } from '../integrations/fish/fish-stickers.mjs';
+import { createFishWiki } from '../src/fish-wiki.js';
+import { fishPaths } from '../src/fish-paths.js';
 import { unwrap, createTurnCollector } from '../src/dsh-client.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -266,7 +272,9 @@ export async function bridgeHarness({ config = {}, savedState, files = {}, globa
     ...modelOptions,
     ...dshModelFollow,
     ...commandSpam,
-    createOutbox,
+    createOutbox, createFishReplies, fishConfig, unifiedReplyMode, createFishActions, fishPaths,
+    createOwnerHistory, historyRequest, createFishStickerLibrary, fishStickerRequest, createFishWiki,
+    runPlatformAction: async () => ({ ok: false }),
     ...voiceDiagnostics,
     ...allowlist,
     ...callname,

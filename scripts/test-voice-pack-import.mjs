@@ -14,7 +14,7 @@ const cfg = {
   voicePacks: {
     dir: packsDir,
     manifests: [
-      { id: 'voice-local', port: 18799 },
+      { id: 'voice-local', port: 18799, enginePort: 18797 },
       { id: 'voice-cloud', port: 18798 },
     ],
   },

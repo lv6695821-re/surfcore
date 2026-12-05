@@ -479,6 +479,175 @@ await test('R16 appendSocialV2Message 保留 kind/emojiId/summary/subType', asyn
   } finally { await h.close(); }
 });
 
+await test('QQ 统一回复只走一个发送入口，并在出站前核对实时会话', async () => {
+  const sent = [];
+  const drafts = [];
+  const receipts = [];
+  const queued = [];
+  const claims = new Set();
+  const history = [];
+  const key = 'private:123';
+  let onDraft = () => {};
+  let failSend = false;
+  const configFile = 'dsh/surfcore/fish-replies.json';
+  const config = { enabled: true, unified: { qq: { mode: 'active', scope: 'owner' } } };
+  const response = data => ({ ok: true, status: 200, json: async () => ({ status: 'ok', retcode: 0, data }) });
+  const h = await bridgeHarness({
+    config: { sendDelayMs: 0 },
+    files: { [configFile]: config },
+    globals: {
+      createFishReplies: () => ({
+        qqRecall: () => '',
+        async qqTurn(source, draft) {
+          drafts.push({ source, draft });
+          await onDraft();
+          return { ok: true, action: 'reply', text: '好呀，接着聊。', background: draft.triggerText === '明确的任务' };
+        },
+        qqCanDispatch(source, { claim }) {
+          if (claims.has(source.messageId)) return false;
+          if (claim) claims.add(source.messageId);
+          return true;
+        },
+        qqReceipt: (source, output) => receipts.push({ source, output }),
+        qqQueueAction: source => queued.push(source),
+      }),
+      async fetch(url, options) {
+        if (String(url).endsWith('/get_friend_msg_history')) return response({ messages: history });
+        if (String(url).endsWith('/send_private_msg')) {
+          sent.push(JSON.parse(options.body));
+          if (failSend) throw new Error('模拟发送回执超时');
+          return response({ message_id: 9001 });
+        }
+        return response({});
+      },
+    },
+  });
+  const add = (id, text = '聊一会儿') => {
+    if (!history.some(row => row.message_id === id)) {
+      history.push({ message_id: id, user_id: 123, time: 1_700_000_000 + history.length, message_seq: history.length + 1 });
+    }
+    h.appendSocialV2Message(key, '测试用户', text, text, false, true, id, [], '123');
+  };
+  const reply = () => h.deliverPrompt(key, '', { wakeReason: 'private' });
+  try {
+    h.setMode('reserved2');
+    h.setSelfIdentity('测试鱼', '321');
+    add(101);
+    assert.equal((await reply()).status, 'confirmed');
+    assert.equal(drafts[0].source.messageId, '101');
+    assert.equal(sent[0].user_id, 123);
+    assert.equal(h.calls.prompts.length, 0);
+    assert.equal(h.getSocialV2State(key).unread.length, 0);
+    assert.equal(receipts.length, 1);
+    add(101);
+    assert.equal((await reply()).status, 'not_sent');
+    assert.equal(sent.length, 1);
+
+    add(103);
+    history.push({ message_id: 104, user_id: 321, time: 1_700_000_002, message_seq: 3 });
+    assert.equal((await reply()).status, 'not_sent');
+    assert.equal(sent.length, 1, '人工先答后不得追加旧草稿');
+
+    add(105, '明确的任务');
+    onDraft = () => add(106, '接下来这一条是新的');
+    assert.equal((await reply()).status, 'not_sent');
+    assert.equal(queued[0].messageId, '105', '已受理任务仍执行');
+    assert.equal(h.getSocialV2State(key).unread.at(-1).messageId, '106');
+    onDraft = () => { h.socialV2.paused = true; };
+    assert.equal((await reply()).status, 'not_sent');
+    assert.equal(claims.has('106'), false);
+    h.socialV2.paused = false;
+    onDraft = () => {};
+
+    failSend = true;
+    add(107, '明确的任务');
+    assert.equal((await reply()).status, 'uncertain');
+    assert.equal(receipts.length, 1);
+    assert.ok(queued.some(source => source.messageId === '107'), '初次 QQ 文字回执超时不撤销已受理的任务');
+    h.setSnowlumaHealth({ lastSendFailAt: 0 });
+    add(107);
+    assert.equal((await reply()).status, 'not_sent');
+    assert.equal(sent.length, 2, '结果不明的消息不得重发');
+
+    fs.writeFileSync(path.join(h.temp, configFile), JSON.stringify({
+      ...config, unified: { qq: { mode: 'shadow', scope: 'owner' } },
+    }));
+    add(108);
+    assert.equal((await reply()).ok, true);
+    assert.equal(drafts.at(-1).draft.mode, 'shadow');
+    assert.equal(h.calls.prompts.length, 1);
+    assert.equal(sent.length, 2);
+    h.appendSocialV2Message('group:456', '群友', '叫你呢', '叫你呢', false, false, 109, [], '456');
+    assert.equal((await h.deliverPrompt('group:456', '', { wakeReason: 'nameMention' })).ok, true);
+    assert.equal(drafts.at(-1).source.messageId, '108');
+    assert.equal(h.calls.prompts.length, 2);
+  } finally { await h.close(); }
+});
+
+await test('QQ 原生发送回执进入同一个 SurfCore 对话并供微信接续', async () => {
+  const token = 'w'.repeat(48);
+  const wechat = { accountId: 'wxid_fish', conversationId: 'wxid_owner', senderId: 'wxid_owner' };
+  const douyin = { accountId: 'fish_uid', conversationId: 'fish_dm', senderId: 'owner_uid' };
+  const models = [];
+  const sent = [];
+  const response = body => ({ ok: true, status: 200, json: async () => body });
+  const key = 'private:123';
+  const sourceId = 201;
+  const h = await bridgeHarness({
+    config: { sendDelayMs: 0 },
+    files: {
+      'dsh/surfcore/fish-replies.json': {
+        enabled: true, modelToken: 'm'.repeat(48),
+        owners: { wechat, douyin },
+        channels: { wechat: { mode: 'active', token } },
+        unified: { qq: { mode: 'active', scope: 'owner' }, wechat: { mode: 'active', scope: 'owner' } },
+      },
+    },
+    globals: {
+      createOwnerHistory: () => async () => [],
+      async fetch(url, options) {
+        const endpoint = new URL(url).pathname;
+        if (endpoint === '/dsh-surfcore/fish-model') {
+          const model = JSON.parse(options.body);
+          models.push({ ...model, prompt: JSON.parse(model.prompt) });
+          return response({ text: models.length === 1 ? '雨要停了，一会儿再出门。' : '现在就收拾伞呗。' });
+        }
+        if (endpoint === '/get_friend_msg_history') return response({
+          status: 'ok', retcode: 0, data: { messages: [{ message_id: sourceId, user_id: 123, time: 1_700_000_000 }] },
+        });
+        if (endpoint === '/send_private_msg') {
+          sent.push(JSON.parse(options.body));
+          return response({ status: 'ok', retcode: 0, data: { message_id: 202 } });
+        }
+        return response({ status: 'ok', retcode: 0, data: {} });
+      },
+    },
+  });
+  try {
+    h.setMode('reserved2');
+    h.setSelfIdentity('测试鱼', '321');
+    const add = () => h.appendSocialV2Message(key, '测试主人', '等雨停吧', '等雨停吧', false, true, sourceId, [], '123');
+    add();
+    assert.equal((await h.deliverPrompt(key, '', { wakeReason: 'private' })).status, 'confirmed');
+    add();
+    assert.equal((await h.deliverPrompt(key, '', { wakeReason: 'private' })).status, 'not_sent');
+    assert.equal(sent.length, 1);
+    assert.equal(models.length, 1);
+    await withServer(h, async port => {
+      const draft = await call(port, '/api/fish/draft', {
+        method: 'POST', headers: { authorization: 'Bearer ' + token },
+        body: {
+          ...wechat, channel: 'wechat', mode: 'active', messageId: 'wx-201', conversationKind: 'private',
+          identityVerified: true, text: '那我们一会儿出门',
+        },
+      });
+      assert.equal(draft.json?.action, 'reply', draft.body);
+      assert.deepEqual(models[1].route, models[0].route);
+      assert.equal(models[1].prompt.recent.find(row => row.text === '雨要停了，一会儿再出门。')?.self, true);
+    });
+  } finally { await h.close(); }
+});
+
 if (failures) {
   console.error(`\n${failures} 项失败`);
   process.exitCode = 1;

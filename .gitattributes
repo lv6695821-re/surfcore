@@ -1,0 +1,2 @@
+# Keep launch-script bytes consistent in Windows checkouts and GitHub archives.
+/start.bat -text whitespace=cr-at-eol

@@ -468,6 +468,9 @@ try {
       const staging = path.join(base, `${name}-staging`);
       fs.mkdirSync(path.join(staging, 'release'), { recursive: true });
       fs.writeFileSync(path.join(staging, 'package.json'), JSON.stringify({ name: 'surfcore', version: stagedVersion }));
+      const zipTime = new Date('2026-01-01T00:00:00Z');
+      fs.utimesSync(path.join(staging, 'package.json'), zipTime, zipTime);
+      fs.utimesSync(path.join(target, 'package.json'), zipTime, zipTime);
       fs.writeFileSync(path.join(staging, 'release', 'install-manifest.json'), JSON.stringify({ version: stagedVersion, files: {} }));
       const stateDir = path.join(base, `${name}-state`);
       fs.mkdirSync(stateDir, { recursive: true });

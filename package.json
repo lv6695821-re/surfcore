@@ -3,7 +3,7 @@
   "version": "0.8.9",
   "private": true,
   "license": "MIT",
-  "description": "SurfCore — QQ ↔ DeepSeek Harness bridge + QQ/B站 merged plugin: one repo, one settings window, QQ + Bilibili + QQ presets.",
+  "description": "SurfCore DSH plugin for Big Fish conversations across QQ, WeChat and Douyin, with Bilibili integration.",
   "type": "module",
   "engines": {
     "node": ">=22.13.0"
@@ -21,6 +21,7 @@
     "test-wait": "node scripts/test-v2-wait.mjs",
     "test:initial-prompt": "node scripts/test-v2-initial-prompt.mjs",
     "test:regressions": "node scripts/test-audit-regressions.mjs",
+    "test:fish": "node --test scripts/test-fish-*.mjs integrations/fish/*.test.mjs integrations/fish/douyin-on-base/social/*.test.mjs integrations/fish/wechat-dsh-bridge/*.test.mjs plugins/surfcore/scripts/test-fish-settings.mjs",
     "test:media-search": "node scripts/test-media-search.mjs",
     "test:issues": "node scripts/test-issue-regressions.mjs",
     "test-wait:e2e": "node scripts/test-dsh-v2-wait.mjs",
@@ -84,6 +85,7 @@
     "@snowluma/mcp": "^1.14.20",
     "@snowluma/sdk": "^1.14.20",
     "js-yaml": "^4.3.2",
+    "playwright-core": "1.65.2",
     "zod": "^4.4.3"
   }
 }
