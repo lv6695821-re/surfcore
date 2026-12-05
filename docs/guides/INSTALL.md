@@ -9,9 +9,9 @@
 
 ## 0. 从 GitHub 开始
 
-从 [SurfCore Releases](https://github.com/Mieksido/surfcore/releases) 选择包含大肥鱼的版本，解压后按 [第 2 步](#2-拿到-surfcore) 安装。也可以通过 Git 克隆仓库，在仓库根目录完成安装。
+大肥鱼预览版从 Fork 的 `feat/fish-distribution` 分支分发。克隆该分支，或下载分支源码 ZIP 并解压，在仓库根目录执行 `npm ci` 和 `node scripts/setup-dsh.mjs desktop`。重启 DSH 后按 [第 4.1 步](#41-接入大肥鱼的其他平台) 启用平台。 [GitHub 预览分支](https://github.com/lv6695821-re/surfcore/tree/feat/fish-distribution) · [源码 ZIP](https://github.com/lv6695821-re/surfcore/archive/refs/heads/feat/fish-distribution.zip)
 
-已安装 SurfCore 的使用者可以在现有设置页检查更新。首次升级到带大肥鱼的版本后，在安装目录运行一次 `npm ci` 安装新增的抖音浏览器依赖，重开 DSH，再进入 **设置 → SurfCore → 大肥鱼**。
+已安装 SurfCore 的使用者可以在现有设置页检查上游稳定版更新。试用预览版时，按上述分支安装流程准备源码与新增依赖。已有独立微信或抖音部署时，请先保留原配置和插件，优先在独立的 DSH 用户目录试用。
 
 ZIP 安装方式需要 Windows、Node 22.13 或更新版本以及已运行过的 DSH。QQ 使用者还需要自行安装并登录本机 OneBot v11 运行时。
 
@@ -67,14 +67,14 @@ SnowLuma 是第三方的 QQ 运行时，**本项目不打包、不代装**（EUL
 
 ```powershell
 Set-Location $env:USERPROFILE
-git clone --depth 1 https://github.com/Mieksido/surfcore.git
-Set-Location surfcore
+git clone --depth 1 --branch feat/fish-distribution https://github.com/lv6695821-re/surfcore.git surfcore-fish
+Set-Location surfcore-fish
 npm ci
 ```
 
 `npm ci` 会安装锁文件中的依赖，并执行 `postinstall` 修补 `@snowluma/sdk` 的 ESM 导入。
 
-也可以在 GitHub Releases 下载目标版本的 ZIP，解压后进入含有 `package.json` 和 `scripts/setup-dsh.mjs` 的仓库根目录，再运行 `npm ci`。解压后的发布版本可由 SurfCore 的发布包更新入口检查更新。
+也可以下载预览分支的源码 ZIP，解压后进入含 `package.json` 和 `scripts/setup-dsh.mjs` 的仓库根目录，再运行 `npm ci`。 [源码 ZIP](https://github.com/lv6695821-re/surfcore/archive/refs/heads/feat/fish-distribution.zip)
 
 ---
 
@@ -163,7 +163,7 @@ node scripts/setup-dsh.mjs desktop
 
 ### 4.2 本地校验安装包
 
-解压后、装依赖前，可从解压目录运行 `node scripts/release-manifest.mjs --verify .` 校验发布清单。使用 `--pack` 生成的安装目录还支持 `--strict`，可核对目录是否包含额外文件。
+对正式发行包和通过 `--pack` 生成的预览包，解压后、装依赖前可运行 `node scripts/release-manifest.mjs --verify .` 校验配套清单。使用 `--pack` 生成的安装目录还支持 `--strict`，可核对目录是否包含额外文件。GitHub 分支源码 ZIP 由分支源码生成，直接执行分支的安装步骤。
 
 维护者可从已经生成并核验清单的 Git 提交构建目录：
 

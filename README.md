@@ -1,63 +1,57 @@
-# SurfCore — 给 DSH agent 一个真实的身份：QQ × B站 × 桌宠
+# 大肥鱼 · SurfCore DSH 插件
 
 **中文** | [English](README.en.md)
 
-> 一句话：**它不是"把大模型接进 QQ"的机器人框架，而是给模型一个身份、一套会遗忘的记忆、
-> 一份作息、两只手（QQ / B站）和一个能坐在你桌面上的分身。**
+在 QQ、微信和抖音上使用同一个大肥鱼。三端共用 SurfCore 的角色、模型和工具，已核验的主人私聊可以跨端接续对话、回忆约定、查梗和收发表情。B 站浏览与互动在 SurfCore 的 B 站页面管理，桌宠可按需安装。
 
 | | |
 | --- | --- |
-| 版本 | `0.8.9` |
+| 版本 | 大肥鱼公开预览，基于 SurfCore `0.8.9` |
 | 目标 DSH | `0.2.1-rc.2 或更新（rc.3 已能安装，功能未完整回归）`（`npm run verify:adaptation` 可逐项复核） |
 | 平台 | Windows（沙箱 ACL / SnowLuma / 启动脚本都与它绑定） |
 | 许可 | MIT（SnowLuma 是第三方专有运行时，**不随本仓库分发**） |
 | 配套仓库 | [surfvoicelocal](https://github.com/Mieksido/surfvoicelocal) · [surfvoicecloud](https://github.com/Mieksido/surfvoicecloud) · [surfpet](https://github.com/Mieksido/surfpet) |
 
-> 🔒 **本仓库不含任何真实数据**：角色卡是脱敏示例（`roles/`），记忆卡是空壳（`examples/`），
-> 群号 / 群友名单 / QQ 号 / B站 mid 全部为占位符。运行时数据永远只在你自己的机器上。
+仓库提供默认角色和示例配置。安装者的登录凭据、平台绑定、聊天记忆和图库由本机运行时生成。
 
 ---
 
-## 让 DSH 自己装（也可以只发一条链接）
+## 安装大肥鱼预览版
 
-把这句话发给 DSH：
-
-> 帮我安装 https://github.com/Mieksido/surfcore ，按 README 的步骤来。
-
-**顺序很重要**（DSH 常常先 install_bundle、后装依赖，结果激活时报 `Cannot find module '@deepseek-ai/schemastery'`）：
-
-1. `npm install`（没有 npm 就用 DSH 自带的 pnpm：`~/.dsh/dsh-runtimes/.../pnpm/bin/pnpm.cjs`）
-2. 再 `plugin_manager install_bundle`（或 `node scripts/setup-dsh.mjs`）
-3. 重启 DSH → 设置 → SurfCore → 诊断 → 一键安装
-
-> 用 junction 链接安装时，模块是从**仓库真实路径**解析的，所以仓库根必须有 `node_modules` —— 这就是第 1 步不能省的原因。
-
-两个实测踩过的点（v0.4.5）：
-
-- **必须从仓库根目录安装**：插件里有 19 处 `../../../src/xxx.js`（人设、存储、token 预算等），
-  只装 `plugins/surfcore` 会去找 `D:\src\...` 然后报模块不存在。
-- **装完要刷新页面**（F5）或重启 DSH：客户端模块图是页面加载时的快照，新 bundle 要重新拉，
-  否则设置里暂时看不到 SurfCore —— 不是装坏了。
-
-## 第一次装（4 条命令）
+准备 Windows 10/11、已能打开设置页的 DSH，以及 Node.js 22.13 或更新版本。从大肥鱼预览分支取得源码，再在仓库根目录安装依赖和注册插件。也可解压源码 ZIP，进入含 `package.json` 的目录执行最后两条命令。 [下载预览分支 ZIP](https://github.com/lv6695821-re/surfcore/archive/refs/heads/feat/fish-distribution.zip)
 
 ```powershell
-git clone --depth 1 https://github.com/Mieksido/surfcore.git
-cd surfcore
-npm install
-node scripts/setup-dsh.mjs      # 自动判断 DSH 用的 profile，不用填
+git clone --depth 1 --branch feat/fish-distribution https://github.com/lv6695821-re/surfcore.git surfcore-fish
+cd surfcore-fish
+npm ci
+node scripts/setup-dsh.mjs desktop
 ```
 
-重启 DSH → 设置 → SurfCore → **诊断 → 一键安装（全部）**（自动发现 SnowLuma、写白名单、起桥接）。
+完全退出并重开 DSH，进入 **设置 → SurfCore → 大肥鱼**，先点「初始化大肥鱼」和「启动共用回复」，再接入需要的平台。各端统一回复、作品卡分享和抖音公开评论初始关闭。
 
-> 不想敲命令：`powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/Mieksido/surfcore/main/scripts/bootstrap.ps1 | iex"`
+| 平台 | 首次接入 |
+| --- | --- |
+| QQ | 自行安装并登录本机 OneBot v11 运行时（例如 SnowLuma）。在 SurfCore 的 QQ 页设置端点、主人 QQ 和白名单，再回大肥鱼页启用统一回复。 |
+| 微信 | 安装 Python 3.10+，登录 Windows 微信 4.x。依次点击「安装依赖」「启动微信桥」，从主人账号给大肥鱼发一条私聊消息，刷新后选择已核验的会话并启用。 |
+| 抖音 | 打开大肥鱼的专用 Edge 并登录。输入已有私聊的完整显示名，点「查找私聊 UID」，核对后绑定并启用。作品卡分享、定时浏览和自主公开评论分别授权。 |
+| B 站 | 从 SurfCore 的 B 站页登录并打开所需功能。 |
 
-前置：Windows + Node ≥22.13 + DSH 0.2.1-rc.2 或更新（rc.3 已能安装，功能未完整回归） + SnowLuma（第三方，需自己装并扫码）。详见 [INSTALL.md](docs/guides/INSTALL.md)。
+详细步骤和故障排查见安装指南。 [安装指南](docs/guides/INSTALL.md)
+
+## 当前局限
+
+- **运行环境。** 当前适配 Windows 桌面，各平台需要安装者自行登录。QQ 依赖 OneBot 在线，微信依赖已登录的桌面客户端，抖音依赖专用 Edge。平台界面变化、账号掉线或会话核验失败都可能让对应桥暂停。
+- **记忆与群聊。** 跨端私聊和主人约定只在核验过的主人会话间共享。旧记录按每端最近 24 小时、最多 20 条可核验文本导入。群聊和普通联系人各用各的上下文。预览设置页的微信、抖音统一回复覆盖主人私聊及显式配置的群，群聊需要稳定会话 ID，并沿用原有点名和限流规则。
+- **抖音作品与表情。** 搜索依赖登录、搜索结果和原图可读取性。原生作品卡需要核验抖音主人私聊、单独授权和剩余额度，跨平台分享使用抖音链接。作品理解依赖可读取的画面，私密、过期或打不开的作品可能无法分析。本地 MP4 上传未纳入适配。平台回执不明时，状态会保留为待核对。
+- **媒体与梗维基。** QQ 和微信语音发送依赖已配置的 SurfCore 语音服务，微信原生语音另需 VB-CABLE 与 SoundVolumeView。抖音语音仅支持接收和转写，转写需要媒体 Python 和模型。微信视频抽帧需要 FFmpeg。查梗需要另装梗维基并初始化词库。
+- **验收与更新。** 本地预览包已通过文件校验、空 DSH 用户目录重复注册、宿主冒烟、83 项大肥鱼专项和 153 项源码审计。新安装者的各平台登录、实际送达和媒体能力仍需在各自账户上验收。预览版通过本分支分发，SurfCore 设置中的稳定版更新渠道仍跟随上游。
 
 ---
 
 ## 目录
 
+- [安装大肥鱼预览版](#安装大肥鱼预览版)
+- [当前局限](#当前局限)
 - [一、这是什么](#一这是什么)
 - [二、安装（新用户从这里开始）](#二安装新用户从这里开始)
 - [三、日常使用](#三日常使用)
@@ -73,10 +67,10 @@ node scripts/setup-dsh.mjs      # 自动判断 DSH 用的 profile，不用填
 
 ## 一、这是什么
 
-一个跑在**你自己电脑上**的双进程系统：
+SurfCore 在你的电脑上运行，由 DSH 插件、独立回复桥和按需启动的平台适配器组成。
 
-- **一条腿在 DSH 里**：`surfcore` 插件 —— 设置窗口、B站 生物钟、记忆卡维护、桌宠接口。
-- **一条腿是独立进程**：`src/bridge.js` —— QQ 收发、会话映射、控制台、安全闸门。
+- `surfcore` 插件提供设置页、平台适配器管理、B 站生物钟、记忆卡维护和桌宠接口。
+- `src/bridge.js` 负责 QQ 收发、三端共用回复、会话映射和授权核验。
 
 合起来，它让 agent 能：
 
@@ -112,19 +106,19 @@ node scripts/setup-dsh.mjs      # 自动判断 DSH 用的 profile，不用填
 > 第一次装、或卡在某一步：看 [INSTALL.md](docs/guides/INSTALL.md)（手把手，含 SnowLuma 配置、白名单、排错表）。
 
 ```bash
-# 1) 取代码
-git clone https://github.com/Mieksido/surfcore.git
-cd surfcore
+# 1) 取大肥鱼预览分支
+git clone --depth 1 --branch feat/fish-distribution https://github.com/lv6695821-re/surfcore.git surfcore-fish
+cd surfcore-fish
 
 # 2) 装依赖（postinstall 会自动修补 @snowluma/sdk 的 ESM bug）
-npm install
+npm ci
 
 # 3) 复制配置模板，然后编辑 config.json（见 2.3，只填 4 处）
 #    Windows CMD: copy config.example.json config.json
 cp config.example.json config.json
 
 # 4) 装进 DSH（preset + 三个 MCP server + surfcore bundle，幂等，可重复跑）
-node scripts/setup-dsh.mjs
+node scripts/setup-dsh.mjs desktop
 
 # 5) 重启 DSH → 设置里出现 SurfCore →
 #    在「概览」点「启动QQ」（或命令行 npm start / start.bat）
